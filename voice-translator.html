@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Voice Translator</title>
+<style>
+:root{--bg:#f3f6f4;--card:#fff;--ink:#14231c;--mute:#5b6b63;--line:#d5ded9;--accent:#0f7a5c;--accent-ink:#fff;--warn:#b3361f}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1714;--card:#18231e;--ink:#e6f0ea;--mute:#8fa399;--line:#2a3a33;--accent:#3fc79b;--accent-ink:#06211a;--warn:#ff8b72}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+header{padding:14px 16px 8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+h1{font-size:18px;margin:0;flex:1 1 100%}
+select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+select{flex:1 1 150px;min-width:0}
+label.sp{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:14px}
+main{flex:1;overflow-y:auto;padding:8px 16px;display:flex;flex-direction:column;gap:10px}
+.item{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.src{color:var(--mute);font-size:14px}
+.en{font-size:20px;margin-top:4px;font-weight:600}
+.live{border-style:dashed;color:var(--mute)}
+.empty{color:var(--mute);text-align:center;margin-top:30px}
+footer{padding:10px 16px 14px;display:flex;gap:10px;align-items:center}
+#go{flex:1;background:var(--accent);color:var(--accent-ink);border:0;font-weight:700;padding:16px;font-size:18px;border-radius:14px}
+#go.on{background:var(--warn);color:#fff}
+#clr{padding:16px}
+#status{padding:0 16px;color:var(--mute);font-size:13px;min-height:18px}
+#status.err{color:var(--warn)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Voice Translator</h1>
+  <select id="lang" aria-label="Language you will hear"></select>
+  <label class="sp"><input type="checkbox" id="speak" checked> Speak English</label>
+</header>
+<div id="status"></div>
+<main id="log"><div class="empty" id="empty">Pick the language you will hear, tap Listen, and hold the phone near the speaker.</div></main>
+<footer>
+  <button id="go">Listen</button>
+  <button id="clr" aria-label="Clear">Clear</button>
+</footer>
+<script>
+const LANGS=[["Spanish","es-ES"],["French","fr-FR"],["German","de-DE"],["Italian","it-IT"],["Portuguese","pt-BR"],["Dutch","nl-NL"],["Polish","pl-PL"],["Russian","ru-RU"],["Ukrainian","uk-UA"],["Turkish","tr-TR"],["Greek","el-GR"],["Arabic","ar-SA"],["Hebrew","he-IL"],["Hindi","hi-IN"],["Japanese","ja-JP"],["Korean","ko-KR"],["Chinese (Mandarin)","zh-CN"],["Vietnamese","vi-VN"],["Thai","th-TH"],["Indonesian","id-ID"]];
+const $=id=>document.getElementById(id);
+const sel=$("lang"),log=$("log"),go=$("go"),st=$("status");
+LANGS.forEach(([n,c])=>sel.add(new Option(n,c)));
+try{const s=localStorage.getItem("vt-lang");if(s)sel.value=s}catch(e){}
+sel.onchange=()=>{try{localStorage.setItem("vt-lang",sel.value)}catch(e){}if(listening){stopRec();startRec()}};
+
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null,listening=false,speaking=false,liveEl=null;
+function status(t,err){st.textContent=t||"";st.className=err?"err":""}
+if(!SR)status("This browser has no speech recognition. Use Chrome or Edge.",true);
+else if(location.protocol==="file:")status("Opened as a local file: the mic may be blocked. Host it (GitHub Pages) if Listen does nothing.",true);
+
+function startRec(){
+  if(!SR)return;
+  rec=new SR();rec.lang=sel.value;rec.continuous=true;rec.interimResults=true;
+  rec.onresult=e=>{
+    let interim="";
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const r=e.results[i];
+      if(r.isFinal){handle(r[0].transcript.trim());interim=""}else interim+=r[0].transcript;
+    }
+    showLive(interim);
+  };
+  rec.onstart=()=>status("Mic is on. Say something…");
+  rec.onspeechstart=()=>status("Hearing speech…");
+  rec.onerror=e=>{
+    const m={"not-allowed":"Microphone blocked. Allow it in the browser's site settings, or open the page from https or localhost instead of a file.","service-not-allowed":"Speech service blocked in this browser. Try Chrome.","network":"Speech service unreachable. Check your internet connection.","audio-capture":"No microphone found.","language-not-supported":"This browser can't recognize that language.","no-speech":"Didn't hear anything. Speak closer to the mic."};
+    if(e.error==="aborted")return;
+    status(m[e.error]||"Mic error: "+e.error,true);
+    if(["not-allowed","service-not-allowed","audio-capture","language-not-supported"].includes(e.error))setListening(false);
+  };
+  rec.onend=()=>{if(listening&&!speaking)try{rec.start()}catch(e){}};
+  try{rec.start();status("Listening…")}catch(e){}
+}
+function stopRec(){if(rec){rec.onend=null;try{rec.stop()}catch(e){}}showLive("")}
+function setListening(v){listening=v;go.textContent=v?"Stop":"Listen";go.classList.toggle("on",v);if(!v){stopRec();status("")}}
+go.onclick=()=>{if(listening){setListening(false)}else{setListening(true);startRec()}};
+$("clr").onclick=()=>{log.innerHTML="";liveEl=null;speechSynthesis.cancel()};
+
+function showLive(t){
+  if(!t){if(liveEl){liveEl.remove();liveEl=null}return}
+  if(!liveEl){liveEl=document.createElement("div");liveEl.className="item live";log.appendChild(liveEl)}
+  liveEl.textContent=t;log.scrollTop=log.scrollHeight;
+}
+function add(src,en){
+  const e=$("empty");if(e)e.remove();
+  const d=document.createElement("div");d.className="item";
+  const a=document.createElement("div");a.className="src";a.textContent=src;
+  const b=document.createElement("div");b.className="en";b.textContent=en;
+  d.append(a,b);
+  if(liveEl)log.insertBefore(d,liveEl);else log.appendChild(d);
+  log.scrollTop=log.scrollHeight;
+}
+
+const translators={};
+async function translate(text,lang){
+  const base=lang.split("-")[0];
+  if("Translator" in self){
+    try{
+      if(!translators[base])translators[base]=await Translator.create({sourceLanguage:base,targetLanguage:"en"});
+      return await translators[base].translate(text);
+    }catch(e){}
+  }
+  const pair=(base==="zh"?"zh-CN":base)+"|en";
+  const r=await fetch("https://api.mymemory.translated.net/get?q="+encodeURIComponent(text)+"&langpair="+encodeURIComponent(pair));
+  const j=await r.json();
+  if(!j.responseData||!j.responseData.translatedText)throw new Error("no result");
+  return j.responseData.translatedText;
+}
+
+async function handle(text){
+  if(!text)return;
+  try{
+    const en=await translate(text,sel.value);
+    add(text,en);
+    if($("speak").checked)say(en);
+  }catch(e){
+    add(text,"(translation failed — check your connection)");
+  }
+}
+function say(t){
+  const u=new SpeechSynthesisUtterance(t);u.lang="en-US";
+  speaking=true;
+  if(listening&&rec){rec.onend=null;try{rec.stop()}catch(e){}}
+  const done=()=>{speaking=false;if(listening)startRec()};
+  u.onend=done;u.onerror=done;
+  speechSynthesis.speak(u);
+}
+</script>
+</body>
+</html>
